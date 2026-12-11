@@ -4,7 +4,7 @@
    ====================================================== */
 
 // >>> GANTI DENGAN URL WEB APP GOOGLE APPS SCRIPT ANDA <<<
-const API_URL = "https://script.google.com/macros/s/AKfycbydQI_Wwu1b_Sja0kqgdPWyOfGKK_6ZD3dAD0U9HmQ6TLU6kQbUjrukftW29h8i_kQsag/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbydQI_Wwu1b_Sja0kqgdPWyOfGKK_6ZD3dAD0U9HmQ6TLU6kQbUjrukftW29h8i_kQsag/execI";
 
 const $ = (id) => document.getElementById(id);
 
@@ -50,16 +50,10 @@ window.addEventListener("DOMContentLoaded", init);
 function init() {
   const params = new URLSearchParams(location.search);
   const sessionParam = params.get("session");
-  const izinParam = params.get("izin");
 
   if (sessionParam) {
     currentSessionId = sessionParam;
-    initAnggotaFlow(sessionParam, "HADIR");
-    return;
-  }
-  if (izinParam) {
-    currentSessionId = izinParam;
-    initAnggotaFlow(izinParam, "IZIN");
+    initAnggotaFlow(sessionParam);
     return;
   }
 
@@ -129,29 +123,19 @@ function logout() {
 /* ======================================================
    ANGGOTA FLOW
    ====================================================== */
-let anggotaMode = "HADIR"; // "HADIR" | "IZIN" — ditentukan dari parameter URL (?session= atau ?izin=)
-
-async function initAnggotaFlow(sessionId, mode) {
-  anggotaMode = mode;
+async function initAnggotaFlow(sessionId) {
   show("screen-loading");
   try {
     const res = await callApi("getSessionStatus", { sessionId });
     if (res.status !== "OPEN") {
-      const label = mode === "IZIN" ? "Link Tidak Hadir/Izin" : "Sesi presensi";
-      showBlocked(res.status === "EXPIRED" ? `${label} ini sudah berakhir.` : `${label} ini sudah ditutup.`);
+      showBlocked(res.status === "EXPIRED" ? "Sesi presensi ini sudah berakhir (lebih dari 5 menit)." : "Sesi presensi ini sudah ditutup.");
       return;
     }
-    if (mode === "IZIN") {
-      show("screen-izin-form");
-      bindIzinForm(sessionId);
-    } else {
-      show("screen-anggota-form");
-      bindAnggotaForm(sessionId);
-    }
-    setupTtdPad();
+    show("screen-anggota-form");
+    anggotaPad = createSignaturePad($("ttd-canvas"));
+    bindAnggotaForm(sessionId);
   } catch (err) {
-    const label = mode === "IZIN" ? "Link Tidak Hadir/Izin" : "Sesi presensi";
-    showBlocked(`${label} tidak ditemukan atau tidak valid.`);
+    showBlocked("Sesi presensi tidak ditemukan atau tidak valid.");
   }
 }
 
@@ -160,7 +144,7 @@ function showBlocked(msg) {
   show("screen-anggota-blocked");
 }
 
-/* ---------------- STEP 1: FORM DATA (HADIR) ---------------- */
+let anggotaPad = null;
 let pendingAnggota = null; // { nama, tingkat, rombel }
 
 function bindAnggotaForm(sessionId) {
@@ -170,6 +154,7 @@ function bindAnggotaForm(sessionId) {
     $("f-nama").setSelectionRange(cursor, cursor);
   });
 
+  // Langkah 1: data diri
   $("btn-lanjut-ttd").onclick = () => {
     const nama = $("f-nama").value.trim().toUpperCase();
     const tingkat = $("f-tingkat").value;
@@ -182,92 +167,37 @@ function bindAnggotaForm(sessionId) {
     if (!rombel) return anggotaError("Pilih rombel.");
 
     pendingAnggota = { nama, tingkat, rombel };
-    $("ttd-title").textContent = "Tanda Tangan";
-    $("btn-ttd-confirm").textContent = "Konfirmasi Kehadiran";
-    $("btn-ttd-kembali").onclick = () => show("screen-anggota-form");
     show("screen-anggota-ttd");
   };
 
-  bindTtdConfirm(sessionId, "HADIR");
-}
-
-/* ---------------- STEP 1: FORM DATA (IZIN) ---------------- */
-let pendingIzin = null; // { nama, tingkat, rombel, alasan }
-
-function bindIzinForm(sessionId) {
-  $("iz-nama").addEventListener("input", () => {
-    const cursor = $("iz-nama").selectionStart;
-    $("iz-nama").value = $("iz-nama").value.toUpperCase();
-    $("iz-nama").setSelectionRange(cursor, cursor);
-  });
-
-  $("btn-izin-lanjut-ttd").onclick = () => {
-    const nama = $("iz-nama").value.trim().toUpperCase();
-    const tingkat = $("iz-tingkat").value;
-    const rombel = $("iz-rombel").value;
-    const alasan = $("iz-alasan").value.trim();
-    $("izin-error").classList.add("hidden");
-
-    if (!nama) return izinError("Nama lengkap wajib diisi.");
-    if (nama.length < 3) return izinError("Nama terlalu pendek. Masukkan nama lengkap.");
-    if (!tingkat) return izinError("Pilih tingkat.");
-    if (!rombel) return izinError("Pilih rombel.");
-    if (!alasan || alasan.length < 3) return izinError("Alasan wajib diisi.");
-
-    pendingIzin = { nama, tingkat, rombel, alasan };
-    $("ttd-title").textContent = "Tanda Tangan";
-    $("btn-ttd-confirm").textContent = "Konfirmasi Tidak Hadir";
-    $("btn-ttd-kembali").onclick = () => show("screen-izin-form");
-    show("screen-anggota-ttd");
-  };
-
-  bindTtdConfirm(sessionId, "IZIN");
-}
-
-/* ---------------- STEP 2: TANDA TANGAN (dipakai bersama) ---------------- */
-function bindTtdConfirm(sessionId, mode) {
-  $("btn-ttd-undo").onclick = () => ttdUndo();
-  $("btn-ttd-clear").onclick = () => ttdClear();
+  // Langkah 2: tanda tangan
+  $("btn-ttd-kembali").onclick = () => show("screen-anggota-form");
+  $("btn-ttd-undo").onclick = () => anggotaPad.undo();
+  $("btn-ttd-clear").onclick = () => anggotaPad.clear();
 
   $("btn-ttd-confirm").onclick = async () => {
     $("ttd-error").classList.add("hidden");
-    if (ttdIsEmpty()) return ttdError("Tanda tangan belum diisi.");
+    if (anggotaPad.isEmpty()) return ttdError("Tanda tangan belum diisi.");
+    if (!pendingAnggota) { show("screen-anggota-form"); return; }
 
     const btn = $("btn-ttd-confirm");
     btn.disabled = true;
     btn.textContent = "Memproses...";
-
     try {
-      let res;
-      if (mode === "IZIN") {
-        if (!pendingIzin) { show("screen-izin-form"); return; }
-        res = await callApi("submitIzin", {
-          sessionId,
-          nama: pendingIzin.nama,
-          tingkat: pendingIzin.tingkat,
-          rombel: pendingIzin.rombel,
-          alasan: pendingIzin.alasan,
-          deviceId: getDeviceId(),
-          ttd: ttdToBase64Png()
-        });
-        $("success-msg").textContent = `Tidak hadir atas nama ${res.nama} (${res.tingkat}-${res.rombel}) berhasil dicatat pukul ${res.waktu}.`;
-      } else {
-        if (!pendingAnggota) { show("screen-anggota-form"); return; }
-        res = await callApi("submitAttendance", {
-          sessionId,
-          nama: pendingAnggota.nama,
-          tingkat: pendingAnggota.tingkat,
-          rombel: pendingAnggota.rombel,
-          deviceId: getDeviceId(),
-          ttd: ttdToBase64Png()
-        });
-        $("success-msg").textContent = `Kehadiran atas nama ${res.nama} (${res.tingkat}-${res.rombel}) berhasil dicatat pukul ${res.waktu}.`;
-      }
+      const res = await callApi("submitAttendance", {
+        sessionId,
+        nama: pendingAnggota.nama,
+        tingkat: pendingAnggota.tingkat,
+        rombel: pendingAnggota.rombel,
+        deviceId: getDeviceId(),
+        ttd: anggotaPad.toBase64Png()
+      });
+      $("success-msg").textContent = `Kehadiran atas nama ${res.nama} (${res.tingkat}-${res.rombel}) berhasil dicatat pukul ${res.waktu}.`;
       show("screen-anggota-success");
     } catch (err) {
       ttdError(err.message);
       btn.disabled = false;
-      btn.textContent = mode === "IZIN" ? "Konfirmasi Tidak Hadir" : "Konfirmasi Kehadiran";
+      btn.textContent = "Konfirmasi Kehadiran";
     }
   };
 }
@@ -276,43 +206,69 @@ function anggotaError(msg) {
   $("anggota-error").textContent = msg;
   $("anggota-error").classList.remove("hidden");
 }
-function izinError(msg) {
-  $("izin-error").textContent = msg;
-  $("izin-error").classList.remove("hidden");
-}
 function ttdError(msg) {
   $("ttd-error").textContent = msg;
   $("ttd-error").classList.remove("hidden");
 }
 
-/* ---------------- STEP 2: SIGNATURE PAD ---------------- */
-let ttdCanvas = null;
-let ttdCtx = null;
-let ttdStrokes = [];
-let ttdPadReady = false;
-
-function setupTtdPad() {
-  if (ttdPadReady) return; // hanya inisialisasi sekali
-  ttdPadReady = true;
-
-  const canvas = $("ttd-canvas");
-  canvas.width = 700;  // resolusi internal tetap, kecil & konsisten
+/* ---------------- PAD TANDA TANGAN ----------------
+   Dipakai di form Anggota dan form Jurnal. Setiap canvas dapat pad sendiri.
+   Garis dihaluskan dengan kurva quadratic lewat titik tengah antar-titik
+   (bukan garis lurus antar titik mentah) supaya tidak patah-patah. */
+function createSignaturePad(canvas) {
+  canvas.width = 700;   // resolusi internal tetap, kecil & konsisten
   canvas.height = 260;
-  ttdCanvas = canvas;
-  ttdCtx = canvas.getContext("2d");
-  clearCanvasBg();
-
+  const ctx = canvas.getContext("2d");
+  let strokes = [];
   let drawing = false;
   let currentStroke = null;
+
+  function resetCanvas() {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#2b2622";
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+  }
+
+  // Gambar ulang satu stroke utuh dengan smoothing yang sama seperti saat live.
+  function drawStroke(stroke) {
+    if (stroke.length === 0) return;
+    if (stroke.length === 1) {
+      ctx.beginPath();
+      ctx.arc(stroke[0].x, stroke[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fill();
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(stroke[0].x, stroke[0].y);
+    for (let i = 1; i < stroke.length - 1; i++) {
+      const midX = (stroke[i].x + stroke[i + 1].x) / 2;
+      const midY = (stroke[i].y + stroke[i + 1].y) / 2;
+      ctx.quadraticCurveTo(stroke[i].x, stroke[i].y, midX, midY);
+    }
+    const secondLast = stroke[stroke.length - 2];
+    const last = stroke[stroke.length - 1];
+    ctx.quadraticCurveTo(secondLast.x, secondLast.y, last.x, last.y);
+    ctx.stroke();
+  }
+
+  function redraw() {
+    resetCanvas();
+    strokes.forEach(drawStroke);
+  }
 
   function getPos(e) {
     const rect = canvas.getBoundingClientRect();
     const t = e.touches && e.touches[0];
     const clientX = t ? t.clientX : e.clientX;
     const clientY = t ? t.clientY : e.clientY;
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+    return {
+      x: (clientX - rect.left) * (canvas.width / rect.width),
+      y: (clientY - rect.top) * (canvas.height / rect.height)
+    };
   }
 
   function startDraw(e) {
@@ -320,39 +276,34 @@ function setupTtdPad() {
     drawing = true;
     const pos = getPos(e);
     currentStroke = [pos];
-    ttdCtx.beginPath();
-    ttdCtx.moveTo(pos.x, pos.y);
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
   }
+
   function moveDraw(e) {
     if (!drawing) return;
     e.preventDefault();
-    const pos = getPos(e);
-    currentStroke.push(pos);
-    // Smoothing: gambar kurva quadratic lewat titik tengah antar-titik,
-    // bukan garis lurus antar titik mentah — hasilnya jauh lebih halus,
-    // terutama saat gerakan jari cepat / sample rate rendah.
+    currentStroke.push(getPos(e));
     const n = currentStroke.length;
     if (n < 3) {
-      const p = currentStroke[n - 1];
-      ttdCtx.lineTo(p.x, p.y);
-      ttdCtx.stroke();
+      ctx.lineTo(currentStroke[n - 1].x, currentStroke[n - 1].y);
+      ctx.stroke();
     } else {
-      const p1 = currentStroke[n - 3];
-      const p2 = currentStroke[n - 2];
-      const p3 = currentStroke[n - 1];
-      const midA = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-      const midB = { x: (p2.x + p3.x) / 2, y: (p2.y + p3.y) / 2 };
-      ttdCtx.beginPath();
-      ttdCtx.moveTo(midA.x, midA.y);
-      ttdCtx.quadraticCurveTo(p2.x, p2.y, midB.x, midB.y);
-      ttdCtx.stroke();
+      const p1 = currentStroke[n - 3], p2 = currentStroke[n - 2], p3 = currentStroke[n - 1];
+      ctx.beginPath();
+      ctx.moveTo((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+      ctx.quadraticCurveTo(p2.x, p2.y, (p2.x + p3.x) / 2, (p2.y + p3.y) / 2);
+      ctx.stroke();
     }
   }
-  function endDraw(e) {
+
+  function endDraw() {
     if (!drawing) return;
     drawing = false;
-    if (currentStroke && currentStroke.length > 1) ttdStrokes.push(currentStroke);
-    else if (currentStroke && currentStroke.length === 1) ttdStrokes.push(currentStroke); // titik tunggal (ketukan)
+    if (currentStroke) {
+      if (currentStroke.length === 1) drawStroke(currentStroke); // ketukan tunggal jadi titik
+      strokes.push(currentStroke);
+    }
     currentStroke = null;
   }
 
@@ -362,86 +313,44 @@ function setupTtdPad() {
   canvas.addEventListener("touchstart", startDraw, { passive: false });
   canvas.addEventListener("touchmove", moveDraw, { passive: false });
   canvas.addEventListener("touchend", endDraw);
-}
 
-function clearCanvasBg() {
-  ttdCtx.fillStyle = "#ffffff";
-  ttdCtx.fillRect(0, 0, ttdCanvas.width, ttdCanvas.height);
-  ttdCtx.strokeStyle = "#2b2622";
-  ttdCtx.lineWidth = 3;
-  ttdCtx.lineJoin = "round";
-  ttdCtx.lineCap = "round";
-}
+  resetCanvas();
 
-// Dipakai saat redraw (undo/clear) — merender ulang stroke yang sudah
-// tersimpan dengan teknik smoothing yang sama seperti saat menggambar live,
-// supaya hasil undo terlihat identik dengan gambar aslinya.
-function drawStrokeSmooth(ctx, stroke) {
-  if (stroke.length === 0) return;
-  if (stroke.length === 1) {
-    ctx.beginPath();
-    ctx.arc(stroke[0].x, stroke[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.fill();
-    return;
-  }
-  ctx.beginPath();
-  ctx.moveTo(stroke[0].x, stroke[0].y);
-  for (let i = 1; i < stroke.length - 1; i++) {
-    const midX = (stroke[i].x + stroke[i + 1].x) / 2;
-    const midY = (stroke[i].y + stroke[i + 1].y) / 2;
-    ctx.quadraticCurveTo(stroke[i].x, stroke[i].y, midX, midY);
-  }
-  const secondLast = stroke[stroke.length - 2];
-  const last = stroke[stroke.length - 1];
-  ctx.quadraticCurveTo(secondLast.x, secondLast.y, last.x, last.y);
-  ctx.stroke();
-}
-
-function redrawTtd() {
-  clearCanvasBg();
-  ttdStrokes.forEach(stroke => drawStrokeSmooth(ttdCtx, stroke));
-}
-
-function ttdUndo() {
-  ttdStrokes.pop();
-  redrawTtd();
-}
-function ttdClear() {
-  ttdStrokes = [];
-  redrawTtd();
-}
-function ttdIsEmpty() {
-  return ttdStrokes.length === 0;
-}
-function ttdToBase64Png() {
-  return ttdCanvas.toDataURL("image/png").split(",")[1];
+  return {
+    undo() { strokes.pop(); redraw(); },
+    clear() { strokes = []; redraw(); },
+    isEmpty() { return strokes.length === 0; },
+    toBase64Png() { return canvas.toDataURL("image/png").split(",")[1]; }
+  };
 }
 
 /* ======================================================
    DASHBOARD (ADMIN / PETUGAS)
    ====================================================== */
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+}
+
 function enterDashboard() {
   show("screen-dashboard");
   $("dash-role-tag").textContent = currentRole === "admin" ? "ADMIN" : "PETUGAS";
   $("card-kelola-petugas").classList.toggle("hidden", currentRole !== "admin");
   $("card-riwayat").classList.toggle("hidden", currentRole !== "admin");
-  $("card-riwayat-izin").classList.toggle("hidden", currentRole !== "admin");
 
   $("btn-logout").onclick = logout;
   $("btn-open-session").onclick = openSession;
   $("btn-close-session").onclick = closeSession;
-  $("btn-export-today").onclick = () => exportDocx(todayLabelISO(), "HADIR");
-  $("btn-export-today-izin").onclick = () => exportDocx(todayLabelISO(), "IZIN");
+  $("btn-export-today").onclick = () => exportDocx(todayLabelISO());
   if (currentRole === "admin") {
     $("btn-save-petugas-pass").onclick = savePetugasPassword;
   }
 
   $("tab-hadir").onclick = () => switchView("hadir");
-  $("tab-izin").onclick = () => switchView("izin");
+  $("tab-jurnal").onclick = () => switchView("jurnal");
 
   bindManualForms();
-  $("btn-copy-izin-link").onclick = copyIzinLink;
 
   loadDashboard();
   dashboardPollTimer = setInterval(loadDashboard, 8000);
@@ -449,9 +358,10 @@ function enterDashboard() {
 
 function switchView(view) {
   $("view-hadir").classList.toggle("hidden", view !== "hadir");
-  $("view-izin").classList.toggle("hidden", view !== "izin");
+  $("view-jurnal").classList.toggle("hidden", view !== "jurnal");
   $("tab-hadir").classList.toggle("active", view === "hadir");
-  $("tab-izin").classList.toggle("active", view === "izin");
+  $("tab-jurnal").classList.toggle("active", view === "jurnal");
+  if (view === "jurnal") setupJurnalView();
 }
 
 async function loadDashboard() {
@@ -462,16 +372,10 @@ async function loadDashboard() {
     renderToday(res.todayAttendance || []);
     $("stat-hadir").textContent = (res.todayAttendance || []).length;
 
-    renderIzinSession(res.izinSession);
-    renderTodayIzin(res.todayIzin || [], res.izinNameCounts || {});
-    $("stat-izin").textContent = (res.todayIzin || []).length;
-
     if (currentRole === "admin" && res.history) {
       renderRiwayat(res.history);
     }
-    if (currentRole === "admin" && res.izinHistory) {
-      renderRiwayatIzin(res.izinHistory, res.izinNameCounts || {});
-    }
+    renderJurnalList();
     checkBackendVersionOnce();
   } catch (err) {
     if (/password|auth|login/i.test(err.message)) {
@@ -541,7 +445,7 @@ function renderToday(list) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${row.waktu}</td>
-      <td>${row.nama}</td>
+      <td>${esc(row.nama)}</td>
       <td>${row.tingkat}-${row.rombel}</td>
       <td>${currentRole === "admin" ? rowActionsHtml(row.id) : ""}</td>
     `;
@@ -608,7 +512,7 @@ function renderRiwayat(history) {
       <table class="attendance-table">
         <thead><tr><th>Waktu</th><th>Nama</th><th>Kelas</th></tr></thead>
         <tbody>
-          ${meeting.rows.map(r => `<tr><td>${r.waktu}</td><td>${r.nama}</td><td>${r.tingkat}-${r.rombel}</td></tr>`).join("")}
+          ${meeting.rows.map(r => `<tr><td>${r.waktu}</td><td>${esc(r.nama)}</td><td>${r.tingkat}-${r.rombel}</td></tr>`).join("")}
         </tbody>
       </table>
     `;
@@ -619,152 +523,7 @@ function renderRiwayat(history) {
   });
 }
 
-/* ---------------- IZIN: SESI (LINK, bukan QR) ---------------- */
-let currentIzinSessionId = null;
-
-function renderIzinSession(izinSession) {
-  if (izinSession && izinSession.status === "OPEN") {
-    currentIzinSessionId = izinSession.sessionId;
-    $("izin-session-badge").textContent = "TERBUKA";
-    $("izin-session-badge").className = "status-badge status-open";
-    $("izin-session-info").textContent = `Terbuka sampai akhir hari ini (${formatJamFromISO(izinSession.expireTime)}).`;
-    $("izin-link-area").classList.remove("hidden");
-    const link = `${location.origin}${location.pathname}?izin=${izinSession.sessionId}`;
-    $("izin-link-text").value = link;
-  } else {
-    currentIzinSessionId = null;
-    $("izin-session-badge").textContent = "TERTUTUP";
-    $("izin-session-badge").className = "status-badge status-closed";
-    $("izin-session-info").textContent = 'Buka sesi presensi dulu di tab "Presensi (Hadir)" untuk mengaktifkan link ini.';
-    $("izin-link-area").classList.add("hidden");
-  }
-}
-
-function formatJamFromISO(iso) {
-  try {
-    const d = new Date(iso);
-    return Utilities_formatJam(d);
-  } catch (e) {
-    return "23:59";
-  }
-}
-function Utilities_formatJam(d) {
-  const h = String(d.getHours()).padStart(2, "0");
-  const m = String(d.getMinutes()).padStart(2, "0");
-  return `${h}:${m}`;
-}
-
-function copyIzinLink() {
-  const input = $("izin-link-text");
-  input.select();
-  input.setSelectionRange(0, 99999);
-  try {
-    navigator.clipboard.writeText(input.value);
-    const btn = $("btn-copy-izin-link");
-    const original = btn.textContent;
-    btn.textContent = "Tersalin!";
-    setTimeout(() => { btn.textContent = original; }, 1500);
-  } catch (e) {
-    document.execCommand("copy");
-  }
-}
-
-/* ---------------- IZIN: TABEL HARI INI ---------------- */
-function renderTodayIzin(list, nameCounts) {
-  const tbody = $("today-izin-table").querySelector("tbody");
-  tbody.innerHTML = "";
-  list.forEach(row => {
-    const tr = document.createElement("tr");
-    const count = nameCounts[row.nama] || 1;
-    const badge = count > 1 ? `<span class="izin-badge">Izin ke-${count}</span>` : "";
-    tr.innerHTML = `
-      <td>${row.waktu}</td>
-      <td>${row.nama}${badge}</td>
-      <td>${row.tingkat}-${row.rombel}</td>
-      <td>${row.alasan || ""}</td>
-      <td>${currentRole === "admin" ? rowActionsHtmlIzin(row.id) : ""}</td>
-    `;
-    tbody.appendChild(tr);
-  });
-  if (currentRole === "admin") bindRowActionsIzin();
-}
-
-function rowActionsHtmlIzin(id) {
-  return `<div class="row-actions">
-    <button class="btn-outline btn-sm" data-edit-izin="${id}">Edit</button>
-    <button class="btn-danger btn-sm" data-del-izin="${id}">Hapus</button>
-  </div>`;
-}
-
-function bindRowActionsIzin() {
-  document.querySelectorAll("[data-edit-izin]").forEach(btn => {
-    btn.onclick = () => editIzin(btn.dataset.editIzin);
-  });
-  document.querySelectorAll("[data-del-izin]").forEach(btn => {
-    btn.onclick = () => deleteIzin(btn.dataset.delIzin);
-  });
-}
-
-async function editIzin(id) {
-  const nama = prompt("Nama lengkap baru:");
-  if (nama === null) return;
-  const tingkat = prompt("Tingkat baru (X/XI/XII):");
-  if (tingkat === null) return;
-  const rombel = prompt("Rombel baru (A-J):");
-  if (rombel === null) return;
-  const alasan = prompt("Alasan baru:");
-  if (alasan === null) return;
-  try {
-    await callApi("editIzin", {
-      role: currentRole, password: currentPassword,
-      id, nama: nama.trim().toUpperCase(), tingkat: tingkat.trim().toUpperCase(), rombel: rombel.trim().toUpperCase(), alasan: alasan.trim()
-    });
-    loadDashboard();
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-async function deleteIzin(id) {
-  if (!confirm("Hapus data izin ini?")) return;
-  try {
-    await callApi("deleteIzin", { role: currentRole, password: currentPassword, id });
-    loadDashboard();
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-function renderRiwayatIzin(history, nameCounts) {
-  const container = $("riwayat-izin-container");
-  container.innerHTML = "";
-  history.forEach(meeting => {
-    const block = document.createElement("div");
-    block.className = "meeting-block";
-    block.innerHTML = `
-      <div class="meeting-title">
-        <span>IZIN — ${meeting.tanggalLabel}</span>
-        <button class="btn-outline btn-sm" data-export-izin="${meeting.tanggal}">Export DOCX</button>
-      </div>
-      <table class="attendance-table">
-        <thead><tr><th>Waktu</th><th>Nama</th><th>Kelas</th><th>Alasan</th></tr></thead>
-        <tbody>
-          ${meeting.rows.map(r => {
-            const count = nameCounts[r.nama] || 1;
-            const badge = count > 1 ? `<span class="izin-badge">Izin ke-${count}</span>` : "";
-            return `<tr><td>${r.waktu}</td><td>${r.nama}${badge}</td><td>${r.tingkat}-${r.rombel}</td><td>${r.alasan || ""}</td></tr>`;
-          }).join("")}
-        </tbody>
-      </table>
-    `;
-    container.appendChild(block);
-  });
-  container.querySelectorAll("[data-export-izin]").forEach(btn => {
-    btn.onclick = () => exportDocx(btn.dataset.exportIzin, "IZIN");
-  });
-}
-
-/* ---------------- TAMBAH MANUAL (HADIR & IZIN) ---------------- */
+/* ---------------- TAMBAH MANUAL (HADIR) ---------------- */
 function bindManualForms() {
   $("btn-toggle-manual-hadir").onclick = () => $("manual-hadir-form").classList.toggle("hidden");
   $("btn-cancel-manual-hadir").onclick = () => {
@@ -788,36 +547,185 @@ function bindManualForms() {
       manualError("manual-hadir-error", err.message);
     }
   };
-
-  $("btn-toggle-manual-izin").onclick = () => $("manual-izin-form").classList.toggle("hidden");
-  $("btn-cancel-manual-izin").onclick = () => {
-    $("manual-izin-form").classList.add("hidden");
-    $("manual-izin-error").classList.add("hidden");
-    $("mi-nama").value = ""; $("mi-tingkat").value = ""; $("mi-rombel").value = ""; $("mi-alasan").value = "";
-  };
-  $("btn-submit-manual-izin").onclick = async () => {
-    const nama = $("mi-nama").value.trim().toUpperCase();
-    const tingkat = $("mi-tingkat").value;
-    const rombel = $("mi-rombel").value;
-    const alasan = $("mi-alasan").value.trim();
-    $("manual-izin-error").classList.add("hidden");
-    if (!nama || nama.length < 3) return manualError("manual-izin-error", "Nama lengkap wajib diisi dengan benar.");
-    if (!tingkat) return manualError("manual-izin-error", "Pilih tingkat.");
-    if (!rombel) return manualError("manual-izin-error", "Pilih rombel.");
-    if (!alasan || alasan.length < 3) return manualError("manual-izin-error", "Alasan wajib diisi.");
-    try {
-      await callApi("addManualIzin", { role: currentRole, password: currentPassword, nama, tingkat, rombel, alasan });
-      $("btn-cancel-manual-izin").click();
-      loadDashboard();
-    } catch (err) {
-      manualError("manual-izin-error", err.message);
-    }
-  };
 }
 
 function manualError(elId, msg) {
   $(elId).textContent = msg;
   $(elId).classList.remove("hidden");
+}
+
+/* ---------------- JURNAL KEGIATAN ----------------
+   Satu jurnal per tanggal pertemuan. Alur: isi uraian & narasumber ->
+   tulis nama pengisi + tanda tangan -> simpan. Tanda tangan Pembina
+   tidak diisi di sini: dikosongkan di dokumen supaya Bu Mei menandatangani
+   langsung di kertas setelah dicetak. */
+let jurnalPad = null;
+let jurnalViewReady = false;
+let pendingJurnal = null; // { tanggal, uraian, narasumber }
+
+function findJurnal(tanggal) {
+  if (!lastDashboard) return null;
+  if (tanggal === todayLabelISO()) return lastDashboard.todayJurnal || null;
+  return (lastDashboard.jurnalList || []).find(j => j.tanggal === tanggal) || null;
+}
+
+function jurnalTanggalAktif() {
+  return currentRole === "admin" ? ($("jr-tanggal").value || todayLabelISO()) : todayLabelISO();
+}
+
+function updateJurnalTanggalInfo() {
+  const t = jurnalTanggalAktif();
+  const ada = findJurnal(t);
+  $("jr-tanggal-info").textContent =
+    `Pertemuan: ${hariIndoJS(t)}, ${tanggalLabelJS(t)}` +
+    (ada ? " — jurnal tanggal ini sudah ada, menyimpan akan menggantikannya." : "");
+}
+
+function isiFormJurnal(j) {
+  $("jr-uraian").value = j ? j.uraian : "";
+  $("jr-narasumber").value = j ? j.narasumber : "";
+}
+
+function setupJurnalView() {
+  if (jurnalViewReady) return;
+  jurnalViewReady = true;
+  jurnalPad = createSignaturePad($("jr-ttd-canvas"));
+
+  $("jr-tanggal-wrap").classList.toggle("hidden", currentRole !== "admin");
+  $("jr-tanggal").value = todayLabelISO();
+  isiFormJurnal(findJurnal(todayLabelISO()));
+  updateJurnalTanggalInfo();
+
+  $("jr-tanggal").onchange = () => {
+    isiFormJurnal(findJurnal(jurnalTanggalAktif()));
+    updateJurnalTanggalInfo();
+  };
+
+  $("btn-jr-lanjut").onclick = () => {
+    $("jr-error").classList.add("hidden");
+    const tanggal = jurnalTanggalAktif();
+    const uraian = $("jr-uraian").value.trim();
+    const narasumber = $("jr-narasumber").value.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) return jurnalMsg("jr-error", "Tanggal pertemuan belum dipilih.");
+    if (uraian.length < 3) return jurnalMsg("jr-error", "Uraian kegiatan wajib diisi.");
+    if (!narasumber) return jurnalMsg("jr-error", "Narasumber wajib diisi (isi tanda - jika tidak ada).");
+    pendingJurnal = { tanggal, uraian, narasumber };
+    $("jr-step-form").classList.add("hidden");
+    $("jr-step-ttd").classList.remove("hidden");
+  };
+
+  $("btn-jr-kembali").onclick = () => {
+    $("jr-step-ttd").classList.add("hidden");
+    $("jr-step-form").classList.remove("hidden");
+  };
+  $("btn-jr-undo").onclick = () => jurnalPad.undo();
+  $("btn-jr-clear").onclick = () => jurnalPad.clear();
+
+  $("jr-nama-pengisi").addEventListener("input", () => {
+    const c = $("jr-nama-pengisi").selectionStart;
+    $("jr-nama-pengisi").value = $("jr-nama-pengisi").value.toUpperCase();
+    $("jr-nama-pengisi").setSelectionRange(c, c);
+  });
+
+  $("btn-jr-simpan").onclick = async () => {
+    $("jr-ttd-error").classList.add("hidden");
+    const namaPengisi = $("jr-nama-pengisi").value.trim().toUpperCase();
+    if (!pendingJurnal) return;
+    if (namaPengisi.length < 3) return jurnalMsg("jr-ttd-error", "Isi nama pengisi (atas nama siapa).");
+    if (jurnalPad.isEmpty()) return jurnalMsg("jr-ttd-error", "Tanda tangan belum diisi.");
+
+    const btn = $("btn-jr-simpan");
+    btn.disabled = true;
+    btn.textContent = "Menyimpan...";
+    try {
+      await callApi("saveJurnal", {
+        role: currentRole, password: currentPassword,
+        tanggal: pendingJurnal.tanggal,
+        uraian: pendingJurnal.uraian,
+        narasumber: pendingJurnal.narasumber,
+        namaPengisi,
+        ttd: jurnalPad.toBase64Png()
+      });
+      const tgl = pendingJurnal.tanggal;
+      pendingJurnal = null;
+      jurnalPad.clear();
+      $("jr-nama-pengisi").value = "";
+      isiFormJurnal(null);
+      $("jr-step-ttd").classList.add("hidden");
+      $("jr-step-form").classList.remove("hidden");
+      await loadDashboard();
+      updateJurnalTanggalInfo();
+      $("jr-tanggal-info").textContent = `Jurnal ${tanggalLabelJS(tgl)} berhasil disimpan.`;
+    } catch (err) {
+      jurnalMsg("jr-ttd-error", err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Simpan Jurnal";
+    }
+  };
+}
+
+function jurnalMsg(elId, msg) {
+  $(elId).textContent = msg;
+  $(elId).classList.remove("hidden");
+}
+
+function renderJurnalList() {
+  const container = $("jurnal-list-container");
+  if (!lastDashboard) return;
+  const items = currentRole === "admin"
+    ? (lastDashboard.jurnalList || [])
+    : (lastDashboard.todayJurnal ? [lastDashboard.todayJurnal] : []);
+
+  if (items.length === 0) {
+    container.innerHTML = '<p class="helper-text">Belum ada jurnal.</p>';
+    return;
+  }
+
+  container.innerHTML = items.map(j => `
+    <div class="meeting-block">
+      <div class="meeting-title">
+        <span>${esc(j.tanggalLabel)}</span>
+        <button class="btn-outline btn-sm" data-jr-export="${esc(j.tanggal)}">Export DOCX</button>
+      </div>
+      <div class="jurnal-item">
+        <p><b>Uraian Kegiatan</b><br>${esc(j.uraian).replace(/\n/g, "<br>")}</p>
+        <p><b>Narasumber:</b> ${esc(j.narasumber)}</p>
+        <p><b>Pengisi:</b> ${esc(j.namaPengisi)}</p>
+        ${j.ttd ? `<img class="jurnal-ttd" alt="Tanda tangan pengisi" src="data:image/png;base64,${esc(j.ttd)}">` : ""}
+        <div class="row-actions" style="margin-top:8px;">
+          <button class="btn-outline btn-sm" data-jr-edit="${esc(j.tanggal)}">Edit</button>
+          ${currentRole === "admin" ? `<button class="btn-danger btn-sm" data-jr-del="${esc(j.id)}">Hapus</button>` : ""}
+        </div>
+      </div>
+    </div>
+  `).join("");
+
+  container.querySelectorAll("[data-jr-export]").forEach(b => {
+    b.onclick = () => exportDocx(b.dataset.jrExport);
+  });
+  container.querySelectorAll("[data-jr-edit]").forEach(b => {
+    b.onclick = () => {
+      setupJurnalView();
+      if (currentRole === "admin") $("jr-tanggal").value = b.dataset.jrEdit;
+      isiFormJurnal(findJurnal(b.dataset.jrEdit));
+      updateJurnalTanggalInfo();
+      $("jr-step-ttd").classList.add("hidden");
+      $("jr-step-form").classList.remove("hidden");
+      $("jr-uraian").scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+  });
+  container.querySelectorAll("[data-jr-del]").forEach(b => {
+    b.onclick = async () => {
+      if (!confirm("Hapus jurnal ini?")) return;
+      try {
+        await callApi("deleteJurnal", { role: currentRole, password: currentPassword, id: b.dataset.jrDel });
+        loadDashboard();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
 }
 
 /* ---------------- SESSION CONTROL ---------------- */
@@ -980,18 +888,9 @@ function tanggalLabelJS(dateStr) {
   return `${d} ${BULAN_ID[m]} ${y}`;
 }
 
-function getRowsForDate(tanggal, type) {
+function getRowsForDate(tanggal) {
   if (!lastDashboard) return null;
-  const isToday = tanggal === todayLabelISO();
-  if (type === "IZIN") {
-    if (isToday) return lastDashboard.todayIzin || [];
-    if (lastDashboard.izinHistory) {
-      const meeting = lastDashboard.izinHistory.find(m => m.tanggal === tanggal);
-      if (meeting) return meeting.rows;
-    }
-    return null;
-  }
-  if (isToday) return lastDashboard.todayAttendance || [];
+  if (tanggal === todayLabelISO()) return lastDashboard.todayAttendance || [];
   if (lastDashboard.history) {
     const meeting = lastDashboard.history.find(m => m.tanggal === tanggal);
     if (meeting) return meeting.rows;
@@ -1008,10 +907,11 @@ function xmlEscape(str) {
     .replace(/'/g, "&apos;");
 }
 
-function docxParagraph(text, { bold = false, size = 22, center = true } = {}) {
+function docxParagraph(text, { bold = false, size = 22, center = true, pageBreakBefore = false } = {}) {
+  const pb = pageBreakBefore ? "<w:pageBreakBefore/>" : "";
   const jc = center ? '<w:jc w:val="center"/>' : "";
   const b = bold ? "<w:b/>" : "";
-  return `<w:p><w:pPr>${jc}<w:spacing w:after="0"/></w:pPr><w:r><w:rPr>${b}<w:sz w:val="${size}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
+  return `<w:p><w:pPr>${pb}<w:spacing w:after="0"/>${jc}</w:pPr><w:r><w:rPr>${b}<w:sz w:val="${size}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
 }
 
 function docxCell(text, { bold = false, width = 2000, center = false } = {}) {
@@ -1021,34 +921,30 @@ function docxCell(text, { bold = false, width = 2000, center = false } = {}) {
   return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${margin}</w:tcPr><w:p><w:pPr>${jc}</w:pPr><w:r><w:rPr>${b}</w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p></w:tc>`;
 }
 
-function docxCellImage(rId, width, { cx = 1080000, cy = 380000 } = {}) {
-  const margin = `<w:tcMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar>`;
-  return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${margin}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
+// Run berisi gambar PNG inline (rId menunjuk ke relasi di document.xml.rels).
+function docxDrawingRun(rId, cx, cy, name) {
+  return `<w:r><w:drawing>
     <wp:inline distT="0" distB="0" distL="0" distR="0">
       <wp:extent cx="${cx}" cy="${cy}"/>
       <wp:effectExtent l="0" t="0" r="0" b="0"/>
-      <wp:docPr id="${rId}" name="TandaTangan${rId}"/>
+      <wp:docPr id="${rId}" name="${name}"/>
       <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
       <a:graphic>
         <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
           <pic:pic>
-            <pic:nvPicPr>
-              <pic:cNvPr id="${rId}" name="TandaTangan${rId}"/>
-              <pic:cNvPicPr/>
-            </pic:nvPicPr>
-            <pic:blipFill>
-              <a:blip r:embed="rId${rId}"/>
-              <a:stretch><a:fillRect/></a:stretch>
-            </pic:blipFill>
-            <pic:spPr>
-              <a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>
-              <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-            </pic:spPr>
+            <pic:nvPicPr><pic:cNvPr id="${rId}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rId${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
           </pic:pic>
         </a:graphicData>
       </a:graphic>
     </wp:inline>
-  </w:drawing></w:r></w:p></w:tc>`;
+  </w:drawing></w:r>`;
+}
+
+function docxCellImage(rId, width, { cx = 1080000, cy = 380000 } = {}) {
+  const margin = `<w:tcMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar>`;
+  return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${margin}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${docxDrawingRun(rId, cx, cy, "TandaTangan" + rId)}</w:p></w:tc>`;
 }
 
 function base64ToBytes(b64) {
@@ -1065,14 +961,19 @@ const LOGO_MEDIACENTER_B64 = "iVBORw0KGgoAAAANSUhEUgAAARcAAAFeCAMAAACYWqtCAAAB/l
 
 const PEMBINA_NAME = "Eka Meilinda Fitriana, S.Pd.";
 
-function buildDocumentPackage(tanggal, rows, type) {
-  type = type || "HADIR";
-  const isIzin = type === "IZIN";
-
+function buildDocumentPackage(tanggal, rows, jurnal) {
+  // jurnal: objek jurnal pertemuan ini, atau null/undefined (tidak ada halaman jurnal).
   // Mengembalikan { documentXml, docRelsXml, mediaFiles: [{name, contentBytes}] }
   const mediaFiles = [];
   const docRelEntries = [];
   let rId = 1;
+
+  function addImage(base64) {
+    const id = rId++;
+    mediaFiles.push({ name: `word/media/image${id}.png`, contentBytes: base64ToBytes(base64) });
+    docRelEntries.push(`<Relationship Id="rId${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${id}.png"/>`);
+    return id;
+  }
 
   const borders = `
     <w:tblBorders>
@@ -1084,104 +985,63 @@ function buildDocumentPackage(tanggal, rows, type) {
       <w:insideV w:val="single" w:sz="4" w:color="000000"/>
     </w:tblBorders>`;
 
-  // Untuk Izin, tabel dapat kolom tambahan "Alasan" — lebar kolom lain disusutkan
-  // sedikit supaya total tetap muat dalam lebar halaman.
-  const W_NO = 700;
-  const W_NAMA = isIzin ? 3200 : 4200;
-  const W_KELAS = isIzin ? 1000 : 1200;
-  const W_ALASAN = isIzin ? 2300 : 0;
-  const W_TTD = isIzin ? 2100 : 2300;
+  /* ---------- HALAMAN 1: DAFTAR HADIR ---------- */
+  const W_NO = 700, W_NAMA = 4200, W_KELAS = 1200, W_TTD = 2300;
 
-  const headerCells = [
-    docxCell("No", { bold: true, width: W_NO, center: true }),
-    docxCell("Nama Lengkap", { bold: true, width: W_NAMA }),
+  const headerRow = `<w:tr>${
+    docxCell("No", { bold: true, width: W_NO, center: true })
+  }${
+    docxCell("Nama Lengkap", { bold: true, width: W_NAMA })
+  }${
     docxCell("Kelas", { bold: true, width: W_KELAS, center: true })
-  ];
-  if (isIzin) headerCells.push(docxCell("Alasan", { bold: true, width: W_ALASAN }));
-  headerCells.push(docxCell("Tanda Tangan", { bold: true, width: W_TTD, center: true }));
-  const headerRow = `<w:tr>${headerCells.join("")}</w:tr>`;
-
-  const emptyColCount = isIzin ? 5 : 4;
-  const emptyLabel = isIzin ? "(Tidak ada data izin)" : "(Tidak ada data kehadiran)";
+  }${
+    docxCell("Tanda Tangan", { bold: true, width: W_TTD, center: true })
+  }</w:tr>`;
 
   let bodyRows;
   if (rows.length === 0) {
-    const cells = [docxCell("", { width: W_NO, center: true }), docxCell(emptyLabel, { width: W_NAMA }), docxCell("", { width: W_KELAS })];
-    if (isIzin) cells.push(docxCell("", { width: W_ALASAN }));
-    cells.push(docxCell("", { width: W_TTD }));
-    bodyRows = `<w:tr>${cells.join("")}</w:tr>`;
+    bodyRows = `<w:tr>${docxCell("", { width: W_NO, center: true })}${docxCell("(Tidak ada data kehadiran)", { width: W_NAMA })}${docxCell("", { width: W_KELAS })}${docxCell("", { width: W_TTD })}</w:tr>`;
   } else {
     bodyRows = rows.map((r, idx) => {
       const kelas = `${r.tingkat || ""}-${r.rombel || ""}`;
-      let ttdCell;
-      if (r.ttd) {
-        const thisRId = rId++;
-        mediaFiles.push({ name: `word/media/image${thisRId}.png`, contentBytes: base64ToBytes(r.ttd) });
-        docRelEntries.push(`<Relationship Id="rId${thisRId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${thisRId}.png"/>`);
-        ttdCell = docxCellImage(thisRId, W_TTD);
-      } else {
-        ttdCell = docxCell("-", { width: W_TTD, center: true });
-      }
-      const cells = [
-        docxCell(String(idx + 1), { width: W_NO, center: true }),
-        docxCell(r.nama, { width: W_NAMA }),
-        docxCell(kelas, { width: W_KELAS, center: true })
-      ];
-      if (isIzin) cells.push(docxCell(r.alasan || "", { width: W_ALASAN }));
-      cells.push(ttdCell);
-      return `<w:tr>${cells.join("")}</w:tr>`;
+      const ttdCell = r.ttd
+        ? docxCellImage(addImage(r.ttd), W_TTD)
+        : docxCell("-", { width: W_TTD, center: true });
+      return `<w:tr>${docxCell(String(idx + 1), { width: W_NO, center: true })}${docxCell(r.nama, { width: W_NAMA })}${docxCell(kelas, { width: W_KELAS, center: true })}${ttdCell}</w:tr>`;
     }).join("");
   }
 
-  const totalWidth = W_NO + W_NAMA + W_KELAS + W_ALASAN + W_TTD;
-  const gridCols = [`<w:gridCol w:w="${W_NO}"/>`, `<w:gridCol w:w="${W_NAMA}"/>`, `<w:gridCol w:w="${W_KELAS}"/>`];
-  if (isIzin) gridCols.push(`<w:gridCol w:w="${W_ALASAN}"/>`);
-  gridCols.push(`<w:gridCol w:w="${W_TTD}"/>`);
-
   const table = `
     <w:tbl>
-      <w:tblPr>${borders}<w:tblW w:w="${totalWidth}" w:type="dxa"/></w:tblPr>
-      <w:tblGrid>${gridCols.join("")}</w:tblGrid>
+      <w:tblPr>${borders}<w:tblW w:w="${W_NO + W_NAMA + W_KELAS + W_TTD}" w:type="dxa"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="${W_NO}"/><w:gridCol w:w="${W_NAMA}"/><w:gridCol w:w="${W_KELAS}"/><w:gridCol w:w="${W_TTD}"/></w:tblGrid>
       ${headerRow}
       ${bodyRows}
     </w:tbl>`;
 
-  const titleText = isIzin ? "DAFTAR TIDAK HADIR / IZIN EKSTRAKURIKULER" : "DAFTAR HADIR EKSTRAKURIKULER";
-
-  const headerLines = [
-    docxParagraph("PEMERINTAH DAERAH PROVINSI JAWA TIMUR", { bold: true, size: 24 }),
-    docxParagraph("DINAS PENDIDIKAN", { bold: true, size: 24 }),
-    docxParagraph("SMA NEGERI 1 LUMAJANG", { bold: true, size: 28 }),
-    docxParagraph("Jl. Jendral Ahmad Yani No.07 Telp./Fax (0334) 881747. Lumajang 67316", { size: 18 }),
-    docxParagraph("Website : www.sman1lmj.sch.id   e-mail : smanegerisatulumajang@gmail.com", { size: 18 }),
-    `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr><w:spacing w:before="80" w:after="140"/></w:pPr></w:p>`,
-    docxParagraph(titleText, { bold: true, size: 26 }),
+  const header = [
+    kopSuratXml(false),
+    docxParagraph("DAFTAR HADIR EKSTRAKURIKULER", { bold: true, size: 26 }),
     `<w:p><w:pPr><w:spacing w:after="140"/></w:pPr></w:p>`,
     docxInfoLine("Nama Ekskul", "Media Center X Kepenulisan"),
     docxInfoLine("Hari/Tanggal", `${hariIndoJS(tanggal)}, ${tanggalLabelJS(tanggal)}`),
-    docxInfoLine("Pembina", PEMBINA_NAME)
-  ];
-  if (!isIzin) {
-    // Field "Pemateri"/"Materi" hanya relevan untuk daftar hadir pertemuan,
-    // tidak untuk daftar tidak-hadir/izin.
-    headerLines.push(docxInfoLineBlank("Pemateri"));        // diisi manual pakai pensil setelah dicetak
-    headerLines.push(docxInfoLineBlank("Materi/Kegiatan")); // baris kosong bergaris untuk ditulis tangan pakai pensil
-  }
-  headerLines.push(`<w:p><w:pPr><w:spacing w:after="140"/></w:pPr></w:p>`);
-  const header = headerLines.join("");
+    docxInfoLine("Pembina", PEMBINA_NAME),
+    docxInfoLineBlank("Pemateri"),        // diisi manual pakai pensil setelah dicetak
+    docxInfoLineBlank("Materi/Kegiatan"), // baris kosong bergaris untuk ditulis tangan pakai pensil
+    `<w:p><w:pPr><w:spacing w:after="140"/></w:pPr></w:p>`
+  ].join("");
 
   // ---- Heuristik: dorong blok tanda tangan Pembina supaya selalu jatuh di
   // dekat bagian bawah halaman, apa pun jumlah baris kehadirannya. Estimasi
   // kasar dalam twips (1 cm = 567 twips) berdasarkan tinggi rata-rata tiap
   // elemen; tidak pixel-perfect tapi cukup akurat untuk kelas ~10-40 siswa. ----
   const PAGE_USABLE_TWIPS = 16838 - 1134 * 2;   // tinggi A4 dikurangi margin atas+bawah
-  // kop surat + judul + info — Izin punya 2 baris lebih sedikit (tanpa Pemateri/Materi)
-  const HEADER_FIXED_TWIPS = isIzin ? 4000 : 4700;
+  const HEADER_FIXED_TWIPS = 4700;              // kop surat + judul + 5 baris info (dikalibrasi dari render nyata)
   const TABLE_HEADER_ROW_TWIPS = 420;
   const DATA_ROW_TWIPS = 720;                   // per baris (dipengaruhi tinggi gambar ttd)
   const FOOTER_BLOCK_TWIPS = 1900;              // blok Mengetahui/Pembina/nama
   const BLANK_LINE_TWIPS = 253;
-  const SAFETY_BUFFER_TWIPS = 700;              // margin aman ekstra supaya tidak pernah overflow ke halaman 2
+  const SAFETY_BUFFER_TWIPS = 700;              // margin aman ekstra supaya tidak pernah overflow ke halaman berikutnya
   const MAX_FILLER_LINES = 42;
 
   const fixedTwips = HEADER_FIXED_TWIPS + TABLE_HEADER_ROW_TWIPS + FOOTER_BLOCK_TWIPS;
@@ -1199,6 +1059,59 @@ function buildDocumentPackage(tanggal, rows, type) {
     `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${xmlEscape(PEMBINA_NAME)}</w:t></w:r></w:p>`
   ].join("");
 
+  /* ---------- HALAMAN BERIKUTNYA: JURNAL KEGIATAN (jika ada) ---------- */
+  let jurnalXml = "";
+  if (jurnal) {
+    const J_TGL = 1500, J_URAIAN = 2900, J_NARA = 1600, J_TTD = 1800, J_PEMB = 1800;
+
+    const jHeader = `<w:tr>${
+      docxCell("Tanggal", { bold: true, width: J_TGL, center: true })
+    }${
+      docxCell("Uraian Kegiatan", { bold: true, width: J_URAIAN, center: true })
+    }${
+      docxCell("Narasumber", { bold: true, width: J_NARA, center: true })
+    }${
+      docxCell("TTD", { bold: true, width: J_TTD, center: true })
+    }${
+      docxCell("TTD Pembina", { bold: true, width: J_PEMB, center: true })
+    }</w:tr>`;
+
+    const tglText = `${hariIndoJS(jurnal.tanggal)}, ${tanggalLabelJS(jurnal.tanggal)}`;
+    const ttdRId = jurnal.ttd ? addImage(jurnal.ttd) : null;
+
+    // Kolom TTD Pembina sengaja dikosongkan (hanya nama tercetak di dasar sel)
+    // supaya Bu Mei menandatangani langsung di kertas setelah dicetak.
+    const jRow = `<w:tr><w:trPr><w:trHeight w:val="2000" w:hRule="atLeast"/></w:trPr>${
+      docxCell(tglText, { width: J_TGL })
+    }${
+      docxCellMultiline(jurnal.uraian, J_URAIAN)
+    }${
+      docxCellMultiline(jurnal.narasumber, J_NARA)
+    }${
+      docxCellSignature(ttdRId, J_TTD, jurnal.namaPengisi)
+    }${
+      docxCellSignature(null, J_PEMB, PEMBINA_NAME)
+    }</w:tr>`;
+
+    const jTable = `
+    <w:tbl>
+      <w:tblPr>${borders}<w:tblW w:w="${J_TGL + J_URAIAN + J_NARA + J_TTD + J_PEMB}" w:type="dxa"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="${J_TGL}"/><w:gridCol w:w="${J_URAIAN}"/><w:gridCol w:w="${J_NARA}"/><w:gridCol w:w="${J_TTD}"/><w:gridCol w:w="${J_PEMB}"/></w:tblGrid>
+      ${jHeader}
+      ${jRow}
+    </w:tbl>`;
+
+    jurnalXml = [
+      kopSuratXml(true), // true = mulai di halaman baru
+      docxParagraph("JURNAL KEGIATAN EKSTRAKURIKULER", { bold: true, size: 26 }),
+      `<w:p><w:pPr><w:spacing w:after="140"/></w:pPr></w:p>`,
+      docxInfoLine("Nama Ekskul", "Media Center X Kepenulisan"),
+      docxInfoLine("Pembina", PEMBINA_NAME),
+      `<w:p><w:pPr><w:spacing w:after="140"/></w:pPr></w:p>`,
+      jTable
+    ].join("");
+  }
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
   xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -1209,6 +1122,7 @@ function buildDocumentPackage(tanggal, rows, type) {
     ${header}
     ${table}
     ${footer}
+    ${jurnalXml}
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/>
@@ -1224,15 +1138,47 @@ function buildDocumentPackage(tanggal, rows, type) {
   return { documentXml, docRelsXml, mediaFiles, hasImages: mediaFiles.length > 0 };
 }
 
+// Kop surat sekolah (5 baris + garis pemisah). pageBreak=true -> mulai di halaman baru.
+function kopSuratXml(pageBreak) {
+  return [
+    docxParagraph("PEMERINTAH DAERAH PROVINSI JAWA TIMUR", { bold: true, size: 24, pageBreakBefore: pageBreak }),
+    docxParagraph("DINAS PENDIDIKAN", { bold: true, size: 24 }),
+    docxParagraph("SMA NEGERI 1 LUMAJANG", { bold: true, size: 28 }),
+    docxParagraph("Jl. Jendral Ahmad Yani No.07 Telp./Fax (0334) 881747. Lumajang 67316", { size: 18 }),
+    docxParagraph("Website : www.sman1lmj.sch.id   e-mail : smanegerisatulumajang@gmail.com", { size: 18 }),
+    `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr><w:spacing w:before="80" w:after="140"/></w:pPr></w:p>`
+  ].join("");
+}
+
+const CELL_MARGIN_XML = `<w:tcMar><w:top w:w="60" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>`;
+
+// Sel teks multi-baris (baris baru dari textarea dipertahankan sebagai paragraf).
+function docxCellMultiline(text, width) {
+  const paras = String(text || "").split(/\r?\n/).map(line =>
+    `<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t xml:space="preserve">${xmlEscape(line)}</w:t></w:r></w:p>`
+  ).join("");
+  return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${CELL_MARGIN_XML}</w:tcPr>${paras}</w:tc>`;
+}
+
+// Sel tanda tangan: gambar (kalau ada) di atas, nama tercetak dalam kurung di bawah.
+// vAlign bottom supaya nama di kedua kolom TTD sejajar di dasar baris.
+function docxCellSignature(rId, width, nama) {
+  const img = rId
+    ? `<w:p><w:pPr><w:spacing w:after="40"/><w:jc w:val="center"/></w:pPr>${docxDrawingRun(rId, 1000000, 372000, "TandaTangan" + rId)}</w:p>`
+    : "";
+  const label = `<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">(${xmlEscape(nama)})</w:t></w:r></w:p>`;
+  return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${CELL_MARGIN_XML}<w:vAlign w:val="bottom"/></w:tcPr>${img}${label}</w:tc>`;
+}
+
 function docxInfoLine(label, value) {
-  return `<w:p><w:pPr><w:jc w:val="left"/><w:spacing w:after="90"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${xmlEscape(label)}</w:t></w:r><w:r><w:t xml:space="preserve"> : ${xmlEscape(value)}</w:t></w:r></w:p>`;
+  return `<w:p><w:pPr><w:spacing w:after="90"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${xmlEscape(label)}</w:t></w:r><w:r><w:t xml:space="preserve"> : ${xmlEscape(value)}</w:t></w:r></w:p>`;
 }
 
 function docxInfoLineBlank(label) {
   // Label diikuti garis panjang (karakter underscore) untuk diisi manual pakai pensil setelah dicetak.
   // Pakai karakter '_' literal (bukan spasi+underline) supaya PASTI tampak di semua penampil & saat dicetak.
   const blank = "_".repeat(46);
-  return `<w:p><w:pPr><w:jc w:val="left"/><w:spacing w:after="90"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${xmlEscape(label)}</w:t></w:r><w:r><w:t xml:space="preserve"> : ${blank}</w:t></w:r></w:p>`;
+  return `<w:p><w:pPr><w:spacing w:after="90"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${xmlEscape(label)}</w:t></w:r><w:r><w:t xml:space="preserve"> : ${blank}</w:t></w:r></w:p>`;
 }
 
 const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1248,16 +1194,17 @@ const RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
 
-async function exportDocx(tanggal, type) {
-  type = type || "HADIR";
-  const rows = getRowsForDate(tanggal, type);
-  if (rows === null) {
+async function exportDocx(tanggal) {
+  const jurnal = findJurnal(tanggal); // jurnal pertemuan ini (kalau sudah diisi) ikut jadi halaman berikutnya
+  let rows = getRowsForDate(tanggal);
+  if (rows === null && !jurnal) {
     alert("Data pertemuan tidak ditemukan. Coba muat ulang dashboard.");
     return;
   }
+  if (rows === null) rows = []; // ada jurnal tapi belum ada data kehadiran di tanggal itu
 
   try {
-    const pkg = buildDocumentPackage(tanggal, rows, type);
+    const pkg = buildDocumentPackage(tanggal, rows, jurnal);
 
     const files = [
       { name: "[Content_Types].xml", content: CONTENT_TYPES_XML },
@@ -1275,8 +1222,7 @@ async function exportDocx(tanggal, type) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    const prefix = type === "IZIN" ? "TidakHadir_Media_Center" : "Absensi_Media_Center";
-    a.download = `${prefix}_${tanggal}.docx`;
+    a.download = `Absensi_Media_Center_${tanggal}.docx`;
     document.body.appendChild(a);
     a.click();
     a.remove();
