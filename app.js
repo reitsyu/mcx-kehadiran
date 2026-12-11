@@ -4,7 +4,7 @@
    ====================================================== */
 
 // >>> GANTI DENGAN URL WEB APP GOOGLE APPS SCRIPT ANDA <<<
-const API_URL = "https://script.google.com/macros/s/AKfycbydQI_Wwu1b_Sja0kqgdPWyOfGKK_6ZD3dAD0U9HmQ6TLU6kQbUjrukftW29h8i_kQsag/execI";
+const API_URL = "https://script.google.com/macros/s/AKfycbydQI_Wwu1b_Sja0kqgdPWyOfGKK_6ZD3dAD0U9HmQ6TLU6kQbUjrukftW29h8i_kQsag/exec";
 
 const $ = (id) => document.getElementById(id);
 
